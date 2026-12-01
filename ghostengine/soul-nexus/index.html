@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#080917">
+<title>Quantum Merlin · Soul Nexus</title>
+<style>
+:root{color-scheme:dark;--ink:#f7eedc;--muted:#bbb6ce;--gold:#eed69d}
+*{box-sizing:border-box}body{margin:0;background:#080917;color:var(--ink);font:16px system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+[hidden]{display:none!important}button,select{font:inherit;color:inherit;background:#171529;border:1px solid #777088;border-radius:5px;padding:.65rem .85rem;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+button.primary{background:var(--gold);color:#20182a;border-color:var(--gold);font-weight:650}
+#front{position:fixed;inset:0;padding:clamp(1.25rem,6vw,6rem);overflow:auto;display:flex;align-items:safe center;background:linear-gradient(90deg,#090919f5 0%,#090919e0 29%,#09091926 73%)}
+.intro{max-width:36rem}.eyebrow{text-transform:uppercase;letter-spacing:.28em;color:var(--gold);font-size:.7rem}
+h1,h2{font-family:Georgia,serif;font-weight:400;margin:.25em 0}h1{font-size:clamp(3rem,10vw,7rem);line-height:.92;letter-spacing:-.055em}h2{font-size:clamp(1.35rem,4vw,2.65rem)}
+p{line-height:1.55;color:var(--muted)}.actions{display:flex;gap:.5rem;flex-wrap:wrap}.note{font-size:.82rem;max-width:28rem}
+#bar,#caption,#nav,#status{position:fixed;left:max(1rem,env(safe-area-inset-left));right:max(1rem,env(safe-area-inset-right))}
+#bar{top:max(.6rem,env(safe-area-inset-top));display:flex;align-items:center;flex-wrap:wrap;gap:.4rem;font-size:.85rem}
+#caption{top:4.1rem;pointer-events:none;text-shadow:0 2px 6px #000}#caption p{margin:.25rem 0;max-width:24rem}
+#nav{bottom:max(2.05rem,calc(env(safe-area-inset-bottom) + 1.6rem));display:flex;gap:.35rem;flex-wrap:wrap;font-size:.82rem}
+#nav button{background:#111122dc}#status{bottom:max(.45rem,env(safe-area-inset-bottom));font-size:.72rem;color:var(--muted);pointer-events:none}
+@media(max-height:460px){#front{align-items:start}#caption p{display:none}#caption{top:3.35rem}#bar button,#bar select{padding:.4rem .55rem}}
+</style>
+</head>
+<body>
+<canvas id="view" aria-hidden="true"></canvas>
+<main id="front">
+  <div class="intro">
+    <div class="eyebrow">Quantum Merlin · v0.1</div>
+    <h1>Soul Nexus</h1>
+    <p>Enter a cosmic sanctuary and follow six portals into symbolic worlds of memory, possibility, and dreams.</p>
+    <div class="actions">
+      <button class="primary" id="explore">Explore on screen</button>
+      <button id="headset">Enter headset mode</button>
+    </div>
+    <p class="note">For headset mode, sit down and turn your phone sideways. Hold your gaze on a portal for two seconds. On screen, drag to look around or use the realm buttons.</p>
+  </div>
+</main>
+<section id="experience" aria-label="Soul Nexus exploration" hidden>
+  <div id="bar">
+    <button id="exit">Exit</button><button id="mode">Headset mode</button>
+    <button id="center">Recenter</button><button id="sound" aria-pressed="false">Sound off</button>
+    <label>Detail <select id="detail"><option value="low">Low</option><option value="balanced" selected>Balanced</option><option value="high">High</option></select></label>
+  </div>
+  <div id="caption" aria-live="polite"><h2 id="realmName"></h2><p id="realmCopy"></p></div>
+  <nav id="nav" aria-label="Realm portals"></nav>
+  <div id="status"></div>
+</section>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const canvas = byId('view'), ctx = canvas.getContext('2d');
+const realms = [
+  ['Soul Nexus','#f5cc87','#221438','A celestial sanctuary. Six portals circle its golden heart.',130.81],
+  ['Astral Observatory','#85baff','#101b45','Follow miniature planets around a blue armillary sphere.',146.83],
+  ['Akashic Library','#ffc588','#322038','Floating folios gather in the amber Archive.',164.81],
+  ['Abundance Chamber','#77edb2','#102f34','An emerald crystal garden grows around a luminous core.',174.61],
+  ['Hall of Possibilities','#ed9dff','#321743','Branching paths unfold into doorways.',196],
+  ['Dream Sanctuary','#a5a3ff','#1c1949','A crescent watches over a drifting tide.',110],
+  ['Genesis Frequency Realm','#7debf4','#12313d','Two woven waves pulse around a shared axis.',123.47]
+];
+const quality = {low:[150,20,.72,30],balanced:[340,34,1,45],high:[650,52,1.35,60]};
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (reducedMotion) byId('detail').value = 'low';
+const tau = 2 * Math.PI, rad = Math.PI / 180;
+const clamp = (v,min,max) => Math.max(min,Math.min(max,v));
+const stars = Array.from({length:650},(_,i) => {
+  const y = 1 - (i+.5)/325, a = i * 2.399963, r = 15 + (i*17%91)/4;
+  const ring = Math.sqrt(1-y*y)*r;
+  return [Math.sin(a)*ring,y*r,Math.cos(a)*ring, .65+i%5*.25];
+});
+const portals = realms.slice(1).map((_,i) => {
+  const a = (i+.5)*tau/6;
+  return {id:i+1, point:[8*Math.sin(a),-.6,8*Math.cos(a)]};
+});
+const returnPortal = {id:0,point:[0,-2.45,6.8]};
+let active = false, stereo = false, sensor = false, tracking = false, rawYaw = 0;
+let yaw = 0, pitch = 0, roll = 0, heading = null, request = 0, realm = 0;
+let target = null, holdStart = 0, requireRelease = false, lastFrame = -Infinity;
+let audio = null, voices = [];
+function orient(e) {
+  if (!active || !sensor || ![e.alpha,e.beta,e.gamma].every(Number.isFinite)) return;
+  // GhostEngine's device-forward vector and screen-rotation roll correction.
+  const a=e.alpha*rad,b=e.beta*rad,d=e.gamma*rad;
+  const ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b),cd=Math.cos(d),sd=Math.sin(d);
+  const x=-(ca*sd+sa*sb*cd), y=-(sa*sd-ca*sb*cd), z=-cb*cd;
+  rawYaw=Math.atan2(x,-y);
+  if (heading === null) heading=rawYaw-yaw;
+  yaw=rawYaw-heading;
+  pitch=Math.asin(clamp(z,-1,1));
+  const angle=((screen.orientation && screen.orientation.angle) || window.orientation || 0)*rad;
+  const rightZ=-cb*sd*Math.cos(angle)+sb*Math.sin(angle);
+  roll=Math.asin(clamp(rightZ/Math.max(.01,Math.cos(pitch)),-1,1));
+  tracking=true;
+}
+window.addEventListener('deviceorientation',orient);
+function resetView(direction=0) {
+  yaw=direction; pitch=0; roll=0;
+  heading=tracking ? rawYaw-direction : null;
+  target=null;
+}
+async function enter(useStereo) {
+  const token=++request;
+  active=true; stereo=useStereo; sensor=false; tracking=false;
+  resetView();
+  byId('front').hidden=true;
+  byId('experience').hidden=false;
+  byId('mode').textContent=stereo?'Screen mode':'Headset mode';
+  if (!useStereo || typeof DeviceOrientationEvent==='undefined') return;
+  let granted=true;
+  if (typeof DeviceOrientationEvent.requestPermission==='function') {
+    try { granted=(await DeviceOrientationEvent.requestPermission())==='granted'; }
+    catch (_) { granted=false; }
+  }
+  if (token===request) sensor=granted;
+}
+function openRealm(id, fromGaze=false) {
+  realm=id;
+  const entry=realms[id];
+  document.documentElement.style.setProperty('--gold',entry[1]);
+  byId('realmName').textContent=entry[0];
+  byId('realmCopy').textContent=entry[3];
+  const list=byId('nav');
+  list.textContent='';
+  for (const item of id===0 ? portals : [returnPortal]) {
+    const button=document.createElement('button');
+    button.textContent=item.id===0?'Return to Soul Nexus':realms[item.id][0];
+    button.onclick=() => { openRealm(item.id); byId('center').focus(); };
+    list.appendChild(button);
+  }
+  resetView();
+  requireRelease=fromGaze;
+  tuneAudio();
+}
+byId('explore').onclick=() => enter(false);
+byId('headset').onclick=() => enter(true);
+byId('mode').onclick=() => enter(!stereo);
+byId('center').onclick=() => resetView();
+byId('exit').onclick=() => {
+  ++request; active=false; sensor=false; tracking=false; stereo=false;
+  stopSound(); openRealm(0); yaw=.28;
+  byId('experience').hidden=true; byId('front').hidden=false; byId('explore').focus();
+};
+document.addEventListener('visibilitychange',() => {
+  target=null;
+  if (document.hidden) stopSound();
+});
+let drag=null, visiblePortals=[];
+canvas.addEventListener('pointerdown',e => {
+  if (!active || e.button!==0 || drag) return;
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,distance:0};
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove',e => {
+  if (!drag || e.pointerId!==drag.id) return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  drag.distance+=Math.hypot(dx,dy);
+  if (!tracking) {
+    yaw-=dx*.008; pitch=clamp(pitch+dy*.008,-1.45,1.45);
+    heading=null;
+  }
+  drag.x=e.clientX; drag.y=e.clientY;
+});
+canvas.addEventListener('pointerup',e => {
+  if (!drag || e.pointerId!==drag.id) return;
+  if (drag.distance<10) {
+    const hit=visiblePortals.find(p => Math.hypot(p.x-e.clientX,p.y-e.clientY)<p.radius);
+    if (hit) openRealm(hit.id);
+  }
+  drag=null;
+});
+canvas.addEventListener('lostpointercapture',() => { drag=null; });
+
+function tuneAudio() {
+  if (!audio) return;
+  voices.forEach((voice,i) => voice.frequency.setTargetAtTime(realms[realm][4]*[.5,1,1.5,2.003][i],audio.currentTime,.45));
+}
+function stopSound() {
+  if (audio) { audio.close().catch(() => {}); audio=null; voices=[]; }
+  byId('sound').textContent='Sound off';
+  byId('sound').setAttribute('aria-pressed','false');
+}
+byId('sound').onclick=async () => {
+  if (audio) { stopSound(); return; }
+  const Audio=window.AudioContext || window.webkitAudioContext;
+  if (!Audio) { byId('sound').textContent='Sound unavailable'; return; }
+  try {
+    const session=new Audio();
+    audio=session;
+    const master=session.createGain(), swell=session.createGain();
+    master.gain.value=0; swell.gain.value=.7;
+    swell.connect(master); master.connect(session.destination);
+    const lfo=session.createOscillator(), depth=session.createGain();
+    lfo.frequency.value=.13; depth.gain.value=.27;
+    lfo.connect(depth); depth.connect(swell.gain); lfo.start();
+    voices=[1,.42,.18,.1].map(level => {
+      const voice=session.createOscillator(), gain=session.createGain();
+      gain.gain.value=level; voice.connect(gain); gain.connect(swell); voice.start();
+      return voice;
+    });
+    tuneAudio();
+    await session.resume();
+    if (audio!==session) return;
+    master.gain.setTargetAtTime(.045,session.currentTime,.5);
+    byId('sound').textContent='Sound on';
+    byId('sound').setAttribute('aria-pressed','true');
+  } catch (_) { stopSound(); byId('sound').textContent='Sound unavailable'; }
+};
+
+function projector(eye,cx,cy,f) {
+  const co=Math.cos(yaw),si=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+  const cr=Math.cos(roll),sr=Math.sin(roll);
+  // Match GhostEngine's clipped side-by-side projection and ±32 mm eye offset.
+  return p => {
+    const z=p[0]*si+p[2]*co, zz=p[1]*sp+z*cp;
+    if (zz<.15) return null;
+    const xx=p[0]*co-p[2]*si-eye, yy=p[1]*cp-z*sp;
+    return [cx+(xx*cr+yy*sr)*f/zz,cy-(yy*cr-xx*sr)*f/zz,zz];
+  };
+}
+function geometry(t,steps) {
+  const paths=[], lights=[];
+  const curve=(fn,n=steps) => paths.push(Array.from({length:n+1},(_,i) => fn(i/n*tau)));
+  const ring=(r,tilt,z=6.7,y=0) => curve(a => [r*Math.cos(a),y+r*Math.sin(a)*Math.cos(tilt),z+r*Math.sin(a)*Math.sin(tilt)]);
+  const poly=points => paths.push(points);
+  switch (realm) {
+    case 0:
+      for (let i=0;i<7;i++) {
+        const spin=t*.25+i*Math.PI/7;
+        curve(a => [2.25*Math.cos(a)*Math.cos(spin),2.25*Math.sin(a)+.55,7.5+2.25*Math.cos(a)*Math.sin(spin)]);
+      }
+      ring(3.9,1.57,7.5,-2.3); ring(3.45,1.57,7.5,-2.3);
+      lights.push([0,.55,7.5,14]);
+      break;
+    case 1:
+      for (let i=0;i<4;i++) {
+        const r=.85+i*.63, tilt=.22+i*.34, a=t*(.65-i*.11)+i*1.7;
+        ring(r,tilt,6.8,.5);
+        lights.push([r*Math.cos(a),.5+r*Math.sin(a)*Math.cos(tilt),6.8+r*Math.sin(a)*Math.sin(tilt),5+i]);
+      }
+      ring(2.95,1.06,6.8,.5); lights.push([0,.5,6.8,18]);
+      break;
+    case 2:
+      for (let i=0;i<15;i++) {
+        const a=i*2.39996+t*.23, x=Math.sin(a)*(1.7+i%3*.5);
+        const y=(i%5-2)*.65+.55+Math.sin(t+i)*.16, z=7+Math.cos(a)*1.65;
+        poly([[x-.42,y-.25,z],[x,y-.36,z-.16],[x+.42,y-.25,z],
+          [x+.42,y+.33,z],[x,y+.23,z-.16],[x-.42,y+.33,z],[x-.42,y-.25,z]]);
+        poly([[x,y-.36,z-.16],[x,y+.23,z-.16]]);
+      }
+      break;
+    case 3:
+      for (let i=0;i<7;i++) {
+        const a=i*tau/6+t*.29, r=i===6?0:2.1;
+        const x=r*Math.cos(a),z=7+r*Math.sin(a)*.8;
+        const y=Math.sin(t+i)*.24+.25, size=i===6?1.62:.75+i%3*.19;
+        const belt=Array.from({length:7},(_,j) => {
+          const b=a+j*tau/6;
+          return [x+size*.48*Math.cos(b),y,z+size*.48*Math.sin(b)];
+        });
+        poly(belt);
+        belt.slice(0,6).forEach(p => poly([[x,y+size,z],p,[x,y-size*.78,z]]));
+        lights.push([x,y,z,6]);
+      }
+      break;
+    case 4:
+      for (let i=-2;i<=2;i++) {
+        const x=i*1.15, z=7+Math.abs(i)*.9, y=.55+Math.sin(t*.8+i)*.32;
+        poly([[0,-2,4],[x*.45,-1.35,5.6],[x,y-.85,z]]);
+        curve(a => [x+Math.cos(a)*.49,y+Math.sin(a)*.96,z+Math.sin(a+t)*.24]);
+        lights.push([x,y,z,8]);
+      }
+      break;
+    case 5:
+      curve(a => [1.38*Math.cos(a)-.35,1.7*Math.sin(a)+.72,7.2]);
+      curve(a => [.66+1.18*Math.cos(a),1.46*Math.sin(a)+.9,7.28]);
+      for (let i=0;i<6;i++) curve(a => {
+        const x=(a/tau-.5)*9;
+        return [x,-1.66+.26*Math.sin(x*1.28+t+i*.64),5.4+i*.74];
+      });
+      break;
+    case 6:
+      for (let i=0;i<6;i++) curve(a => {
+        const p=a*2.2+t*.9+i*Math.PI/3;
+        return [(a/tau-.5)*6.4,.6+Math.cos(p)*(.78+i%2*.22),7.1+Math.sin(p)*1.2];
+      });
+      ring(2.55,.84,7.1,.6); lights.push([0,.6,7.1,12]);
+      break;
+  }
+  return {paths,lights};
+}
+function gradient(x,y,r,color) {
+  const fill=ctx.createRadialGradient(x,y,0,x,y,r);
+  fill.addColorStop(0,color); fill.addColorStop(1,color+'00');
+  ctx.fillStyle=fill; ctx.fillRect(x-r,y-r,r*2,r*2);
+}
+function draw(now) {
+  requestAnimationFrame(draw);
+  if (document.hidden) return;
+  const [starCount,steps,scale,fps]=quality[byId('detail').value];
+  if (now-lastFrame < 1000/(fps+1)) return;
+  lastFrame=now;
+  const w=innerWidth,h=innerHeight,n=active&&stereo?2:1,ew=w/n;
+  const f=Math.min(ew,h)*.79, cy=h*(active?.5:.49);
+  if (canvas.width!==Math.round(w*scale) || canvas.height!==Math.round(h*scale)) {
+    canvas.width=Math.round(w*scale); canvas.height=Math.round(h*scale);
+  }
+  ctx.setTransform(scale,0,0,scale,0,0);
+  ctx.fillStyle='#080917'; ctx.fillRect(0,0,w,h);
+  const scene=geometry(reducedMotion?0:now*.001,steps);
+  const choices=active ? (realm===0 ? portals : [returnPortal]) : [];
+  const centerProjection=projector(0,0,0,f);
+  let focus=null, progress=0;
+  if (active && stereo && !drag) {
+    focus=choices.find(item => {
+      const p=centerProjection(item.point);
+      return p && Math.hypot(p[0],p[1])<clamp(f*.087,17,37);
+    });
+  }
+  if (!focus) requireRelease=false;
+  if (focus!==target) { target=focus; holdStart=now; }
+  if (focus && !requireRelease) {
+    progress=clamp((now-holdStart)/2000,0,1);
+    if (progress===1) { openRealm(focus.id,true); return; }
+  }
+  visiblePortals=[];
+  for (let eye=0;eye<n;eye++) {
+    const left=eye*ew, cx=left+ew*(active?.5:w>720?.7:.59);
+    const project=projector(n===2?(eye===0?-.032:.032):0,cx,cy,f);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(left,0,ew,h); ctx.clip();
+    gradient(cx,cy,Math.max(ew,h)*.72,realms[realm][2]);
+    ctx.fillStyle='#d8e2ff';
+    for (let i=0;i<starCount;i++) {
+      const star=stars[i],p=project(star);
+      if (p && p[0]>left && p[0]<left+ew && p[1]>0 && p[1]<h) {
+        ctx.globalAlpha=.27+(i%11)*.058;
+        ctx.fillRect(p[0],p[1],star[3],star[3]);
+      }
+    }
+    ctx.globalAlpha=.86;
+    ctx.strokeStyle=realms[realm][1]; ctx.lineWidth=1.3;
+    for (const path of scene.paths) {
+      ctx.beginPath(); let started=false;
+      for (const vertex of path) {
+        const p=project(vertex);
+        if (!p) { started=false; continue; }
+        if (started) ctx.lineTo(p[0],p[1]);
+        else { ctx.moveTo(p[0],p[1]); started=true; }
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha=1;
+    for (const light of scene.lights) {
+      const p=project(light);
+      if (p) gradient(p[0],p[1],light[3]*1.7,realms[realm][1]);
+    }
+    for (const item of choices) {
+      const p=project(item.point);
+      if (!p || p[0]<left-55 || p[0]>left+ew+55 || p[1]<-55 || p[1]>h+55) continue;
+      const radius=clamp(f*.44/p[2],13,49), color=realms[item.id][1];
+      const [x,y]=p;
+      visiblePortals.push({id:item.id,x,y,radius:radius+10});
+      ctx.strokeStyle=color; ctx.fillStyle='#0a1026'; ctx.lineWidth=item===focus?2.8:1.5;
+      ctx.beginPath(); ctx.ellipse(x,y,radius,radius*1.25,0,0,tau); ctx.fill(); ctx.stroke();
+      gradient(x,y,radius*.95,color);
+      ctx.beginPath(); ctx.ellipse(x,y,radius*.74,radius,0,0,tau); ctx.stroke();
+      ctx.font='600 '+clamp(ew*.033,11,15)+'px system-ui'; ctx.textAlign='center';
+      ctx.lineWidth=4; ctx.strokeStyle='#080917';
+      const label=item.id===0?'Return to Nexus':realms[item.id][0];
+      ctx.strokeText(label,x,y+radius*1.25+17);
+      ctx.fillStyle='#fff5e5'; ctx.fillText(label,x,y+radius*1.25+17);
+    }
+    if (active && stereo) {
+      ctx.strokeStyle='#fff5e5'; ctx.lineWidth=1.4;
+      ctx.beginPath(); ctx.arc(cx,cy,4,0,tau); ctx.stroke();
+      if (progress>0) {
+        ctx.lineWidth=2.4;
+        ctx.beginPath(); ctx.arc(cx,cy,16,-Math.PI/2,-Math.PI/2+tau*progress); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+  if (n===2) { ctx.fillStyle='#080917'; ctx.fillRect(ew-1,0,2,h); }
+  if (active) {
+    const message=(tracking?'Motion tracking':'Drag to look')+(stereo?' · Hold gaze for 2 seconds':' · Tap a portal')+
+      (stereo&&h>w?' · Rotate to landscape':'');
+    if (byId('status').textContent!==message) byId('status').textContent=message;
+  }
+}
+openRealm(0);
+yaw=.28;
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
